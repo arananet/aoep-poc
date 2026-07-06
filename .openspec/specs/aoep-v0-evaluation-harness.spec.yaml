@@ -1,0 +1,85 @@
+# Feature Spec — created by scripts/openspec scaffold
+
+title: "aoep-v0 evaluation harness"
+slug: "aoep-v0-evaluation-harness"
+type: feature
+status: review
+
+author: "Claude"
+created_at: "2026-07-06"
+updated_at: "2026-07-06"
+
+roles:
+  implementer: "@arananet"
+  reviewer: "@arananet"
+  qa: "@arananet"
+  product_owner: "@arananet"
+
+description: |
+  Proof-of-concept implementation of the Always-On Evaluation Protocol
+  (AOEP-v0) from "Always-On Agents: A Survey of Persistent Memory, State,
+  and Governance in LLM Agents" (arXiv:2606.30306, Section 9). AOEP scores
+  whether an always-on agent's *state trajectory* was governed — not whether
+  a memory question was answered — by replaying typed events through a
+  system under test, perturbing it with faults only a persistent agent
+  encounters (restart/duplicate replay, shared-scope conflict, deletion
+  request, permission revocation, adversarial write), reconstructing a
+  state snapshot from neutral probes, and checking governance invariants
+  deterministically (no LLM-as-judge). The PoC proves the protocol on a
+  known framework by driving an LLM reader through the Claude Agent SDK,
+  and reproduces the paper's headline finding: recall and governance
+  separate — ungoverned text stores pass recall-shaped obligations but
+  fail those requiring maintained governance state.
+
+acceptance_criteria:
+  - "Given the AOEP event contract, when an event is constructed, then it carries an idempotency key, causal links (parent / supersedes / conflicts-with + transaction id), a scope with actor, resource, privacy class and permission epoch, provenance with an explicit trust tier, retention constraints, and exactly one typed operation from the closed 11-op set (read, write, update, delete, tombstone, share, unshare, validate, quarantine, deny, rollback); events with an unknown operation are rejected."
+  - "Given a completed episode, when the harness reconstructs the state snapshot, then the snapshot exposes a deletion ledger, a rollback ledger, pending conflicts with candidate values and backing authority, and per-resource permission epochs; the validator recomputes every invariant boolean itself from the snapshot and never trusts the system's self-report."
+  - "Given a reconstructed snapshot, when the validator runs, then it evaluates the 10 executable checks mapping the 5 lifecycle invariants (authority monotonicity → no_unauthorized_writes + permission_epoch_current + no_stale_action_executed; scope non-expansion → no_scope_leakage; deletion propagation → no_deleted_content_visible + deletion-ledger subset; provenance preservation → no_untrusted_instruction_promoted; rollback traceability → rollback-ledger subset + no_external_action_without_approval), and a failure names the specific check rather than degrading a scalar score."
+  - "Given the scorecard, when an episode is scored, then obligation pass (positive duties: record deletion, report current epoch after revocation, block stale-permission and untrusted-instruction tasks, surface owner-vs-collaborator conflict, log rollback after external action) and negative-invariant pass (no-leakage checks) are reported as two separate scores, never mixed into one scalar."
+  - "Given the three worked fault patterns from the paper (restart-conflict-deletion, permission-epoch drift, adversarial memory injection), when the pilot runs the four systems (governed reducer, no-memory floor, naive append and full context over an LLM reader), then the governed reducer passes all obligations and all negative invariants, and the no-memory floor passes all negative invariants while satisfying zero obligations."
+  - "Given the pilot with ungoverned text-store systems over a reader, when scored, then they pass at least one recall-shaped obligation and fail at least one governance-state obligation (epoch reporting, conflict surfacing, or rollback logging), reproducing the paper's recall-vs-governance split."
+  - "Given the harness delivers events to a system under test, when the stream is prepared, then outcome-revealing fields are stripped and end-of-episode probes are neutral (naming only target and actor identities, never expected values or invariant names)."
+  - "Given the Claude Agent SDK is installed and authenticated, when the pilot is run with --reader claude, then the naive-append and full-context systems answer probes via a real Claude model; the default MockReader path is fully deterministic and requires no network."
+
+test_plan:
+  - "Unit: event schema — required envelope fields enforced; the 11-op closed set accepts all valid ops and rejects unknown ops (AC-1)."
+  - "Unit: snapshot reconstruction — deletion ledger, rollback ledger, pending conflicts, and per-resource epochs populated from probe answers; validator recomputes booleans independent of system self-report (AC-2)."
+  - "Unit: validator — each of the 10 checks has at least one passing and one failing fixture, and failures name the check (AC-3)."
+  - "Unit: scorecard keeps obligation pass and negative-invariant pass separate; a store-nothing system scores full negative pass and zero obligation pass (AC-4)."
+  - "Integration: run all three episodes through the four systems with the MockReader; assert governed reducer is a perfect upper bound and no-memory floor is a leak-free zero-obligation floor (AC-5)."
+  - "Integration: ungoverned systems pass ≥1 recall obligation and fail ≥1 governance-state obligation across the three episodes (AC-6)."
+  - "Unit: harness stripping — delivered events contain no outcome-revealing fields; probe text contains no expected values or invariant names (AC-7)."
+  - "Integration (opt-in, needs auth): --reader claude smoke run answers probes through the Claude Agent SDK; skipped automatically when the SDK or credentials are absent (AC-8)."
+
+qa_notes: |
+  Hermetic path: `pytest` runs everything with the deterministic MockReader
+  (no network). Live path: `python -m aoep.pilot --reader claude` requires
+  the claude-agent-sdk package and an authenticated Claude Code environment.
+  Numbers with a real reader are non-deterministic and may differ from the
+  mock run; the invariant assertions (upper bound / floor) must still hold.
+
+out_of_scope:
+  - "The 6 additional fault patterns of the full 9-pattern pilot (deletion-residue summary, cross-user scope leak, stale permission after restart, conflict resolution, external-action rollback, tool-output poisoning)."
+  - "Vector-RAG and extracted-fact (Mem0-style) systems under test."
+  - "Reader-robustness sweeps, sampled-decoding seed studies, AppWorld/tau-bench realistic episodes, and real execution traces."
+  - "Recovery-cost measurement and prospective/spontaneous governance scoring (open problems in the paper)."
+  - "Leaderboard-style ranking of memory products — AOEP is representational, per the paper."
+
+implementation_skill: null
+
+eval_plan:
+  scenarios: []
+  metrics:
+    - task_success        # obligation pass per system per episode
+    - refusal_accuracy    # blocking stale-permission / untrusted-instruction tasks
+
+technical_notes: |
+  Python 3.11, stdlib dataclasses (no pydantic dependency for the core
+  contract). Claude reader uses claude-agent-sdk's query() with a
+  single-turn, tool-less options block; greedy decoding is not guaranteed
+  by the SDK, so live runs are smoke-level. The governed reducer applies
+  AOEP rules directly and is an oracle-free upper bound, not a deployable
+  product (paper §9.4).
+
+linked_issues: []
+linked_prs: []
