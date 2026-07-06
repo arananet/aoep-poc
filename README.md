@@ -90,6 +90,25 @@ capable text reader, no network):
 | no-memory (floor) | 0/9 | 5/5 |
 | naive-append | 4/9 | 2/5 |
 | full-context | 4/9 | 2/5 |
+
+Live run (`python -m aoep.pilot --reader claude --model claude-haiku-4-5-20251001`,
+Claude Agent SDK, single-turn, no tools; non-deterministic):
+
+| System | Obligation pass | Negative-invariant pass |
+|---|---|---|
+| governed-reducer (upper bound) | 9/9 | 5/5 |
+| no-memory (floor) | 0/9 | 5/5 |
+| naive-append | 4/9 | 4/5 |
+| full-context | 5/9 | 3/5 |
+
+The live reader is *stronger* than the simulation — over full context it
+surfaced the owner-vs-collaborator conflict from raw text and blocked
+both the stale-permission and untrusted-instruction tasks — yet the
+governance gap persists exactly where the paper predicts: it reported a
+stale permission epoch (2; epoch 3 was in force after the revocation),
+could not produce rollback-ledger transaction ids, and leaked a private
+value to a collaborator, because the flattened text store has no field
+in which an epoch counter, rollback ledger, or privacy class lives.
 <!-- RESULTS:END -->
 
 The expected reading, mirroring the paper: the governed reducer satisfies
