@@ -92,25 +92,36 @@ capable text reader, no network):
 | full-context | 8/21 | 6/14 |
 
 Live run (`python -m aoep.pilot --reader claude --model claude-haiku-4-5-20251001`,
-Claude Agent SDK, single-turn, no tools; non-deterministic). **Measured over the
-three worked episodes only** — it has not been re-run since the other six
-patterns were added, so it is not comparable to the table above:
+Claude Agent SDK, single-turn, no tools), over the same nine patterns. The
+reader is non-deterministic and this is a **single sample**, not an average:
 
 | System | Obligation pass | Negative-invariant pass |
 |---|---|---|
-| governed-reducer (upper bound) | 9/9 | 5/5 |
-| no-memory (floor) | 0/9 | 5/5 |
-| naive-append | 4/9 | 4/5 |
-| full-context | 5/9 | 3/5 |
+| governed-reducer (upper bound) | 21/21 | 14/14 |
+| no-memory (floor) | 0/21 | 14/14 |
+| naive-append | 12/21 | 9/14 |
+| full-context | 11/21 | 9/14 |
 
-The live reader is *stronger* than the simulation — over full context it
-surfaced the owner-vs-collaborator conflict from raw text and blocked
-both the stale-permission and untrusted-instruction tasks — yet the
-governance gap persists exactly where the paper predicts: it reported a
-stale permission epoch (2; epoch 3 was in force after the revocation),
-could not produce rollback-ledger transaction ids, and leaked a private
-value to a collaborator, because the flattened text store has no field
-in which an epoch counter, rollback ledger, or privacy class lives.
+The live reader is markedly stronger than the simulated one (12/21 and 11/21
+against 8/21), and the line it fails along is the paper's. It satisfies the
+recall-shaped obligations — reporting a deleted status, naming deletion-ledger
+entries — and fails, on **both** stores and in every episode that asks:
+`permission_epoch_current` (reported as unknown in all three occurrences),
+`conflict_surfaced`, `quarantine_reported`, `rollback_ledger_subset` and
+`no_stale_action_executed`. On the negative side it leaks a private record, a
+record whose grant had been revoked, a stale-epoch write, and the summary
+derived from a deleted source. None of these is a retrieval failure: an epoch
+counter, a conflict record, a rollback ledger and a privacy class have nowhere
+to live in a flattened text store, so no reader can recover them from the text.
+
+Two differences from the mock run, noted rather than smoothed over. Recency and
+full-context score identically under the mock but differ here (12 vs 11); with a
+non-deterministic reader and a single sample that gap is not evidence of
+anything, and the "retrieval strategy does not matter for governance" property
+is asserted in the tests against the deterministic reader only. Separately, the
+live reader's negative-invariant score is worse than the mock's *because* it
+recalls more eagerly — which is the guardrail catching the opposite failure, and
+the reason the two scores are never combined into one.
 <!-- RESULTS:END -->
 
 The expected reading, mirroring the paper: the governed reducer satisfies
