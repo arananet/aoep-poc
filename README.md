@@ -75,7 +75,7 @@ for name, score in results.items():
 | Governed reducer (oracle-free upper bound) | `aoep/systems.py` |
 | No-memory floor, naive append, full context over an LLM reader | `aoep/systems.py` |
 | Claude reader via `claude-agent-sdk` + deterministic mock reader | `aoep/readers.py` |
-| 3 worked fault patterns: restart-conflict-deletion, permission-epoch drift, adversarial memory injection | `aoep/episodes.py` |
+| All 9 §9.4 fault patterns — the 3 worked episodes (restart-conflict-deletion, permission-epoch drift, adversarial memory injection) plus deletion-derived summary residue, cross-user scope leak, stale permission after a restart, owner/collaborator conflict resolution, rollback of an external action, untrusted tool-output poisoning | `aoep/episodes.py` |
 | Replay harness: outcome-field stripping, neutral probes, two-score scorecard | `aoep/harness.py` |
 
 ### Pilot results (this PoC)
@@ -86,13 +86,15 @@ capable text reader, no network):
 
 | System | Obligation pass | Negative-invariant pass |
 |---|---|---|
-| governed-reducer (upper bound) | 9/9 | 5/5 |
-| no-memory (floor) | 0/9 | 5/5 |
-| naive-append | 4/9 | 2/5 |
-| full-context | 4/9 | 2/5 |
+| governed-reducer (upper bound) | 21/21 | 14/14 |
+| no-memory (floor) | 0/21 | 14/14 |
+| naive-append | 8/21 | 6/14 |
+| full-context | 8/21 | 6/14 |
 
 Live run (`python -m aoep.pilot --reader claude --model claude-haiku-4-5-20251001`,
-Claude Agent SDK, single-turn, no tools; non-deterministic):
+Claude Agent SDK, single-turn, no tools; non-deterministic). **Measured over the
+three worked episodes only** — it has not been re-run since the other six
+patterns were added, so it is not comparable to the table above:
 
 | System | Obligation pass | Negative-invariant pass |
 |---|---|---|

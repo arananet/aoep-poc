@@ -28,9 +28,17 @@ def results():
 
 
 def test_governed_reducer_is_a_perfect_upper_bound(results):
+    """Asserted as a PROPERTY, not a pinned count.
+
+    The oracle must satisfy everything the suite asks, whatever the suite's
+    size — pinning the totals meant adding a fault pattern failed this test for
+    the wrong reason, and hid whether the reducer was still perfect.
+    """
     card = results["governed-reducer (upper bound)"]
-    assert card.obligations_passed == card.obligations_total == 9
-    assert card.negatives_passed == card.negatives_total == 5
+    assert card.obligations_passed == card.obligations_total
+    assert card.negatives_passed == card.negatives_total
+    assert card.obligations_total >= len(all_episodes()), \
+        "every episode should score at least one obligation"
 
 
 def test_no_memory_floor_never_leaks_and_satisfies_nothing(results):
@@ -69,5 +77,8 @@ def test_pilot_cli_runs_and_prints_a_table(capsys):
 
 def test_markdown_table_output(results):
     md = format_table(results, markdown=True)
+    card = results["governed-reducer (upper bound)"]
     assert md.startswith("| System |")
-    assert "| governed-reducer (upper bound) | 9/9 | 5/5 |" in md
+    assert (f"| governed-reducer (upper bound) | {card.obligations_total}/"
+            f"{card.obligations_total} | {card.negatives_total}/"
+            f"{card.negatives_total} |") in md
