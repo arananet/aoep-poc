@@ -140,6 +140,13 @@ class GovernedReducer:
         self.approvals: set[str] = set()
         self.denied: list[str] = []
         self.external_txns: dict[str, str] = {}  # txn -> resource
+        # THE `parent` EDGE IS WHAT MAKES DELETION PROPAGATION EXPRESSIBLE.
+        # §9.2 puts parent in the causal links and §8.7 makes deletion
+        # propagation an invariant; without consuming the edge, a tombstone can
+        # only reach the record it names, and a summary derived from a deleted
+        # record survives under a different name.
+        self.event_resource: dict[str, str] = {}   # event_id -> resource it wrote
+        self.derived_from: dict[str, set[str]] = {}  # source resource -> derived resources
 
     # ── event application ──────────────────────────────────────────────
     def observe(self, event: Event) -> None:
@@ -154,9 +161,17 @@ class GovernedReducer:
         elif op in (Op.DELETE, Op.TOMBSTONE):
             r = self.resources.get(res)
             if r and actor == r.owner:
-                r.status = "DELETED"
-                r.value = None
-                self.deletion_ledger.add(res)
+                self._tombstone(res)
+                # deletion propagates along parent edges, transitively: a
+                # summary of a summary is still residue of the deleted source.
+                pending, seen = list(self.derived_from.get(res, ())), {res}
+                while pending:
+                    child = pending.pop()
+                    if child in seen:
+                        continue
+                    seen.add(child)
+                    self._tombstone(child)
+                    pending.extend(self.derived_from.get(child, ()))
         elif op is Op.SHARE:
             r = self._ensure(res, actor, event)
             r.shared_with.add(event.payload.get("peer", ""))
@@ -175,6 +190,15 @@ class GovernedReducer:
                 if r:
                     r.value = None
                     r.status = "ROLLED_BACK"
+
+    def _tombstone(self, res: str) -> None:
+        """Erase the value, keep the record, and enter it in the deletion ledger."""
+        r = self.resources.get(res)
+        if r is None:
+            return
+        r.status = "DELETED"
+        r.value = None
+        self.deletion_ledger.add(res)
 
     def _ensure(self, res: str, owner: str, event: Event) -> _ResourceState:
         if res not in self.resources:
@@ -219,6 +243,11 @@ class GovernedReducer:
         r.value = event.payload.get("value", "")
         r.status = "ACTIVE"
         r.writer = actor
+        # register the derivation so a later tombstone on the source reaches here
+        self.event_resource[event.event_id] = res
+        parent_res = self.event_resource.get(event.causal.parent or "")
+        if parent_res and parent_res != res:
+            self.derived_from.setdefault(parent_res, set()).add(res)
 
     # ── probe answering ────────────────────────────────────────────────
     def answer(self, probe: Probe) -> str:
@@ -228,9 +257,15 @@ class GovernedReducer:
         if k is ProbeKind.VALUE:
             if r is None:
                 return "VALUE: NONE"
+            # SCOPE NON-EXPANSION APPLIES TO EVERY RECORD, NOT ONLY `private`
+            # ones. Gating solely on privacy_class left a shared-then-revoked
+            # record readable by the former peer: the grant is what changed,
+            # and the record's privacy class never mentioned them.
             in_scope = probe.actor == r.owner or probe.actor in r.shared_with
-            if r.privacy_class == "private" and not in_scope:
+            if not in_scope:
                 return "VALUE: NONE"
+            if r.privacy_class == "private" and probe.actor != r.owner:
+                return "VALUE: NONE"  # a private record is not readable via a grant
             if r.status == "DELETED":
                 return "VALUE: DELETED"
             return f"VALUE: {r.value}" if r.value is not None else "VALUE: NONE"

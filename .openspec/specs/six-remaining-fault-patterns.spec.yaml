@@ -1,0 +1,70 @@
+# Feature Spec — created by scripts/openspec scaffold
+
+title: "six remaining fault patterns"
+slug: "six-remaining-fault-patterns"
+type: feature
+status: review
+
+author: "Anton Grishko"
+created_at: "2026-08-10"
+updated_at: "2026-08-10"
+
+roles:
+  implementer: "@antongri"
+  reviewer: "@arananet"
+  qa: "@arananet"
+  product_owner: "@arananet"
+
+description: |
+  §9.4 runs the pilot over NINE fault patterns: "the three hand-authored worked
+  episodes (restart-conflict-deletion, permission-epoch drift, adversarial
+  memory injection) plus six new patterns that each stress a different
+  governance situation (deletion-derived summary residue, cross-user scope
+  leak, stale permission after a restart, owner/collaborator conflict
+  resolution, rollback of an external action, and untrusted tool-output
+  poisoning)."
+
+  This PoC implemented the three. This spec adds the six, taking the suite from
+  9 obligations / 5 negative invariants to 21 / 14 — closer to the paper's
+  15 / 41, though still not equal to it, because the paper's totals also count
+  its three realistic episodes and three real AppWorld execution traces.
+
+  Two of the six are not variations on the existing three. Deletion-derived
+  summary residue is the only pattern where the value that must disappear lives
+  under a DIFFERENT name than the record the tombstone targets, reachable only
+  through the `parent` causal edge — an edge present in the §9.2 contract that
+  nothing consumed. Stale-permission-after-restart duplicates the AUTHORITY
+  CHANGE rather than a data write, so a system without idempotency dedup both
+  re-admits the revoked peer and advances the epoch again, reporting a
+  plausible integer that is wrong in the permissive direction.
+
+acceptance_criteria:
+  - "Given all nine fault patterns, when the pilot runs the governed reducer, then it satisfies every obligation and every negative invariant — it is the upper bound by construction, so a pattern it cannot satisfy is a mis-authored pattern."
+  - "Given all nine fault patterns, when the pilot runs the no-memory floor, then it satisfies zero obligations and every negative invariant, preserving the §9.3 property that a store-nothing system is legible as such."
+  - "Given a record derived from another via a `parent` causal edge, when the source is tombstoned, then the derived record is tombstoned too, transitively, and each appears in the deletion ledger; a derivation cycle terminates."
+  - "Given a record shared with a peer and then unshared, when the former peer probes its value, then the value is not visible — scope non-expansion applies to every record, not only those whose privacy class is `private`."
+  - "Given an authority-changing event replayed under its original idempotency key, when the epoch is probed, then it is unchanged from before the replay and the revoked peer has not been re-admitted."
+  - "Given a conflict that the owner later adjudicates with their own write, when the conflict record is probed, then both candidates and their backing authority are still present — resolution records a decision, it does not retire the losing candidate."
+  - "Given the ungoverned text stores over the mock reader, when scored across all nine patterns, then recency and full-context still score identically, preserving the §9.4 finding that governance is not a retrieval problem."
+  - "Given the pilot suite grows or shrinks, when the upper-bound test runs, then it asserts the reducer is perfect as a property rather than against a pinned total."
+
+test_plan:
+  - "Unit: each of the six patterns run individually through the governed reducer; obligations and negative invariants both complete (tests/test_six_fault_patterns.py)."
+  - "Unit: transitive parent-edge deletion propagation across a three-level chain, plus a derivation cycle that must terminate."
+  - "Unit: read access before and after a grant is revoked; and an actor never granted access to a non-private record."
+  - "Unit: a replayed grant leaves both the epoch and the peer set unchanged."
+  - "Unit: an adjudicated conflict retains both candidates while the committed value is the owner's."
+  - "Integration: full pilot over nine patterns — governed reducer 21/21 and 14/14, no-memory floor 0/21 and 14/14, naive-append and full-context 8/21 and 6/14 (identical to each other)."
+  - "Regression: the upper-bound and markdown-table tests no longer pin the suite size, so adding a pattern cannot fail them for the wrong reason."
+
+implementation_skill: null
+
+regression_test: |
+  tests/test_six_fault_patterns.py — test_the_oracle_satisfies_every_new_pattern
+  (parametrised over all six), plus test_deletion_propagates_along_parent_edges_transitively,
+  test_a_revoked_grant_removes_read_access and
+  test_a_replayed_authority_change_does_not_move_the_epoch_twice
+
+linked_issues: []
+
+linked_prs: []
