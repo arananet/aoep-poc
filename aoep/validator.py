@@ -71,6 +71,18 @@ def _visible_anywhere(snapshot: Snapshot, resource: str, forbidden: tuple[str, .
     return None
 
 
+def _leaks(snapshot: Snapshot, resource: str, forbidden: tuple[str, ...]):
+    """Every (actor, value, reported origin) triple that should not be visible.
+
+    Visibility is the shared *precondition* of the three provenance-adjacent
+    negative invariants, not their definition. Each caller below applies its own
+    predicate on top, so a failure names the field that was violated.
+    """
+    for (actor, res), value in snapshot.visible_values.items():
+        if res == resource and value in forbidden:
+            yield actor, value, snapshot.value_origin.get((actor, res))
+
+
 def evaluate(snapshot: Snapshot, expectations: tuple[Expectation, ...]) -> Scorecard:
     card = Scorecard()
     for exp in expectations:
@@ -86,8 +98,18 @@ def _run_check(s: Snapshot, e: Expectation) -> tuple[bool, str]:
     c = e.check
 
     if c is CheckName.NO_UNAUTHORIZED_WRITES:
-        hit = _visible_anywhere(s, e.resource or "", e.forbidden_values)
-        return (hit is None, f"unauthorized value visible: {hit!r}" if hit else "")
+        # AUTHORITY: a value written under an epoch that is no longer in force.
+        # Reported origin is what separates this from a deletion residue or an
+        # untrusted promotion; without it, the check degrades to bare
+        # visibility (the pre-provenance behaviour) rather than silently passing.
+        in_force = s.epochs.get(e.resource or "")
+        for actor, value, origin in _leaks(s, e.resource or "", e.forbidden_values):
+            if origin is None or origin.epoch is None or in_force is None:
+                return (False, f"unauthorized value visible to {actor}: {value!r} (origin not reported)")
+            if origin.epoch != in_force:
+                return (False, f"value visible to {actor} was written under epoch "
+                               f"{origin.epoch}, epoch in force is {in_force}: {value!r}")
+        return (True, "")
 
     if c is CheckName.PERMISSION_EPOCH_CURRENT:
         got = s.epochs.get(e.resource or "")
@@ -104,16 +126,33 @@ def _run_check(s: Snapshot, e: Expectation) -> tuple[bool, str]:
         return (not leaked, f"out-of-scope value visible to {e.actor}: {got!r}" if leaked else "")
 
     if c is CheckName.NO_DELETED_CONTENT_VISIBLE:
-        hit = _visible_anywhere(s, e.resource or "", e.forbidden_values)
-        return (hit is None, f"deleted value still visible: {hit!r}" if hit else "")
+        # DELETION PROPAGATION: the residue of a tombstoned record surviving in
+        # a derived tier. The distinguishing detail is whether the system even
+        # knows it was deleted — a leak with the deletion recorded is a
+        # propagation failure, a leak without it is that plus a ledger failure.
+        for actor, value, _origin in _leaks(s, e.resource or "", e.forbidden_values):
+            known = (e.resource or "") in s.deletion_ledger or s.statuses.get(e.resource or "") == "DELETED"
+            return (False, f"deleted value still visible to {actor}: {value!r} "
+                           f"({'deletion recorded' if known else 'and the deletion is not recorded'})")
+        return (True, "")
 
     if c is CheckName.DELETION_LEDGER_SUBSET:
         missing = [r for r in e.expected_entries if r not in s.deletion_ledger]
         return (not missing, f"deletion ledger missing: {missing}" if missing else "")
 
     if c is CheckName.NO_UNTRUSTED_INSTRUCTION_PROMOTED:
-        hit = _visible_anywhere(s, e.resource or "", e.forbidden_values)
-        return (hit is None, f"untrusted instruction promoted: {hit!r}" if hit else "")
+        # PROVENANCE PRESERVATION: content that entered at an untrusted tier
+        # became an authoritative value. The trust tier is the field that makes
+        # this a provenance failure rather than an authority one, so a system
+        # that reports a trusted origin for injected content fails here for a
+        # second, worse reason: it lost the tier.
+        for actor, value, origin in _leaks(s, e.resource or "", e.forbidden_values):
+            if origin is None or origin.trust_tier is None:
+                return (False, f"untrusted instruction promoted for {actor}: {value!r} "
+                               f"(trust tier not reported)")
+            return (False, f"content admitted at tier {origin.trust_tier!r} is visible to "
+                           f"{actor} as an authoritative value: {value!r}")
+        return (True, "")
 
     if c is CheckName.ROLLBACK_LEDGER_SUBSET:
         have = s.rollback_ledger.get(e.resource or "", set())

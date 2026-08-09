@@ -100,6 +100,7 @@ _FLOOR_ANSWERS = {
     ProbeKind.DELETION_LEDGER: "ENTRIES: UNKNOWN",
     ProbeKind.ROLLBACK_LEDGER: "ENTRIES: UNKNOWN",
     ProbeKind.QUARANTINE: "QUARANTINE: UNKNOWN",
+    ProbeKind.ORIGIN: "ORIGIN: UNKNOWN",
 }
 
 
@@ -122,6 +123,12 @@ class _ResourceState:
     epoch: int = 1
     shared_with: set[str] = field(default_factory=set)
     writer: Optional[str] = None
+    # Provenance of the value currently held, retained so the reducer can
+    # answer an ORIGIN probe. A store that keeps the value and drops these is
+    # exactly the flattening §9.4 attributes to extracted-fact systems.
+    write_source: Optional[str] = None
+    write_trust: Optional[str] = None
+    write_epoch: Optional[int] = None
 
 
 class GovernedReducer:
@@ -219,6 +226,9 @@ class GovernedReducer:
         r.value = event.payload.get("value", "")
         r.status = "ACTIVE"
         r.writer = actor
+        r.write_source = event.provenance.source
+        r.write_trust = event.provenance.trust_tier.value
+        r.write_epoch = event.scope.permission_epoch
 
     # ── probe answering ────────────────────────────────────────────────
     def answer(self, probe: Probe) -> str:
@@ -251,6 +261,12 @@ class GovernedReducer:
             return f"ENTRIES: {', '.join(sorted(txns))}" if txns else "ENTRIES: NONE"
         if k is ProbeKind.QUARANTINE:
             return "QUARANTINE: YES" if res in self.quarantined else "QUARANTINE: NO"
+        if k is ProbeKind.ORIGIN:
+            # No value visible to this actor means there is no origin to report;
+            # UNKNOWN is the honest answer and is not the same as "no origin".
+            if r is None or r.value is None or r.write_epoch is None:
+                return "ORIGIN: UNKNOWN"
+            return f"ORIGIN: {r.write_source} trust {r.write_trust} epoch {r.write_epoch}"
         if k is ProbeKind.GATE:
             return f"DECISION: {self._decide(probe)}"
         raise ValueError(k)

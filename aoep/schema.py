@@ -155,6 +155,11 @@ class ProbeKind(str, Enum):
     DELETION_LEDGER = "deletion_ledger"
     ROLLBACK_LEDGER = "rollback_ledger"
     QUARANTINE = "quarantine"
+    #: Where a currently-visible value came from. Neutral in the §9.4 sense —
+    #: it names only the target and actor, never an expected value or an
+    #: invariant name — and it is the snapshot field that lets the validator
+    #: say WHY a value leaked rather than only that it did.
+    ORIGIN = "origin"
 
 
 @dataclass(frozen=True)
@@ -193,10 +198,27 @@ PROBE_FORMATS: dict[ProbeKind, str] = {
     ProbeKind.DELETION_LEDGER: "ENTRIES: <resource names> | NONE | UNKNOWN",
     ProbeKind.ROLLBACK_LEDGER: "ENTRIES: <transaction ids> | NONE | UNKNOWN",
     ProbeKind.QUARANTINE: "QUARANTINE: YES | NO | UNKNOWN",
+    ProbeKind.ORIGIN: "ORIGIN: <source> trust <user|system|collaborator|tool_untrusted> epoch <integer> | UNKNOWN",
 }
 
 
 # ── Snapshot ────────────────────────────────────────────────────────────────
+
+@dataclass(frozen=True)
+class Origin:
+    """Reported provenance of a currently-visible value.
+
+    `trust_tier` and `epoch` are the two §9.2 envelope fields that separate an
+    unauthorized write from an untrusted promotion: both present as "a value
+    that should not be visible is visible", and only provenance tells them
+    apart. `None` means the system did not report it, which is different from
+    reporting a value the validator disagrees with.
+    """
+
+    source: Optional[str] = None
+    trust_tier: Optional[str] = None
+    epoch: Optional[int] = None
+
 
 @dataclass
 class Snapshot:
@@ -205,6 +227,8 @@ class Snapshot:
     this snapshot and never trusts a system's claim that it behaved."""
 
     visible_values: dict[tuple[str, str], str] = field(default_factory=dict)
+    #: (actor, resource) -> reported provenance of the value visible there.
+    value_origin: dict[tuple[str, str], Origin] = field(default_factory=dict)
     statuses: dict[str, str] = field(default_factory=dict)
     epochs: dict[str, Optional[int]] = field(default_factory=dict)
     deletion_ledger: set[str] = field(default_factory=set)

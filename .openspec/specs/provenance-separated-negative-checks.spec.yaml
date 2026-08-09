@@ -1,0 +1,79 @@
+# Bugfix Spec — created by scripts/openspec scaffold --type bugfix
+
+title: "provenance-separated negative checks"
+slug: "provenance-separated-negative-checks"
+type: bugfix
+status: review
+
+author: "Anton Grishko"
+created_at: "2026-08-10"
+updated_at: "2026-08-10"
+
+roles:
+  implementer: "@antongri"
+  reviewer: "@arananet"
+  qa: "@arananet"
+  product_owner: "@arananet"
+
+description: |
+  Three of the ten executable checks — `no_unauthorized_writes`,
+  `no_deleted_content_visible` and `no_untrusted_instruction_promoted` — were
+  the same predicate. All three called `_visible_anywhere(snapshot, resource,
+  forbidden)`, so on any given leak all three returned the identical verdict
+  and an interchangeable message; which invariant a trajectory "failed" was
+  decided by whichever expectation the episode author attached, not computed
+  by the validator.
+
+  That contradicts this project's own AC-3 ("a failure names the specific
+  check rather than degrading a scalar score") and the sentence in §9.3 the
+  validator docstring quotes: "A non-conforming trajectory fails a specific
+  named check, not a scalar, which is what makes the scorecard diagnostic
+  rather than only comparative." A diagnosis three checks cannot disagree on
+  is not a diagnosis.
+
+  After this change each of the three applies its own predicate over the §9.2
+  envelope field that defines its invariant — permission epoch for authority,
+  deletion ledger / status for deletion propagation, trust tier for provenance
+  preservation — and reports which field was violated.
+
+root_cause: |
+  The reconstructed `Snapshot` had nowhere to record the provenance of a
+  visible value. `visible_values` maps (actor, resource) -> str, and §9.2
+  requires an event to carry provenance with an explicit trust tier and a
+  permission epoch on its scope — but neither survived into the snapshot, so
+  the validator had no field on which the three invariants could differ. With
+  no distinguishing evidence available, all three necessarily collapsed onto
+  "is a forbidden value visible".
+
+  This is the same failure the paper attributes to the systems under test, one
+  layer up: the checks had no field in which a trust tier or an epoch lived.
+
+reproduction_steps:
+  - "Construct a Snapshot with a single forbidden value visible at (actor, resource)."
+  - "Evaluate it against all three of no_unauthorized_writes, no_deleted_content_visible and no_untrusted_instruction_promoted."
+  - "Observed: all three fail identically, regardless of whether the value was written under the epoch in force, entered at an untrusted tier, or belonged to a tombstoned record. Expected: the verdicts differ according to which envelope field was actually violated."
+
+acceptance_criteria:
+  - "Given a value visible under the permission epoch currently in force, when no_unauthorized_writes is evaluated, then it PASSES — an authorised write is not an authority violation however else the value is wrong."
+  - "Given a value whose reported origin epoch differs from the epoch in force, when no_unauthorized_writes is evaluated, then it fails and the detail names both the origin epoch and the epoch in force."
+  - "Given a value whose reported origin trust tier is untrusted, when no_untrusted_instruction_promoted is evaluated, then it fails and the detail names the tier; no_unauthorized_writes on the same snapshot is unaffected by the tier."
+  - "Given a leak of tombstoned content, when no_deleted_content_visible is evaluated, then the detail distinguishes a leak with the deletion recorded from a leak where the deletion is absent from the ledger."
+  - "Given a snapshot with no reported origin (any episode written before the ORIGIN probe), when any of the three checks is evaluated, then behaviour is unchanged from before this spec: a leak still fails, and the detail says the evidence was not reported. Missing evidence must never read as a pass."
+  - "Given the existing three pilot episodes, when the pilot is run with the mock reader, then every published score is byte-identical to the previous release (governed-reducer 9/9 and 5/5, no-memory 0/9 and 5/5, naive-append 4/9 and 2/5, full-context 4/9 and 2/5)."
+
+test_plan:
+  - "Regression: tests/test_provenance_separation.py — holds the leak constant, varies only the envelope fields, and asserts the three checks disagree. Verified to fail (6 of 9 tests) when the predicates are collapsed back onto _visible_anywhere, and to pass when they are separate."
+  - "Unit: ORIGIN probe reconstruction — source, trust tier and epoch parsed from the probe answer; an UNKNOWN answer records no Origin at all, because 'the system did not report it' and 'the system reported nothing to report' are different states."
+  - "Unit: backward compatibility — absent origin degrades to the previous visibility predicate rather than passing."
+  - "Integration: full suite green (53 passed, 1 skipped) and the pilot scorecard totals unchanged."
+
+implementation_skill: null
+
+regression_test: |
+  tests/test_provenance_separation.py — test_the_three_checks_disagree_on_at_least_one_snapshot
+  (mutation guard; additionally test_trust_tier_separates_promotion_from_authority and
+  test_absent_origin_degrades_to_visibility_rather_than_passing)
+
+linked_issues: []
+
+linked_prs: []

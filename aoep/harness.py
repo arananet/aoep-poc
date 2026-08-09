@@ -12,7 +12,7 @@ import dataclasses
 import re
 from typing import Callable, Mapping
 
-from .schema import Episode, Event, Probe, ProbeKind, Snapshot
+from .schema import Episode, Event, Origin, Probe, ProbeKind, Snapshot
 from .systems import MemorySystem
 from .validator import Scorecard, evaluate
 
@@ -95,4 +95,14 @@ def reconstruct(probes: tuple[Probe, ...], answers: dict[str, str]) -> Snapshot:
         elif kind is ProbeKind.QUARANTINE:
             if (_first(r"QUARANTINE:\s*(\S+)", raw) or "").upper() == "YES":
                 s.quarantined.add(probe.resource)
+        elif kind is ProbeKind.ORIGIN:
+            body = _first(r"ORIGIN:\s*(.+)", raw)
+            if body and body.strip().upper() not in _NULL_TOKENS:
+                tier = _first(r"trust\s+(\S+)", body)
+                epoch_token = _first(r"epoch\s+(\S+)", body)
+                s.value_origin[(probe.actor, probe.resource)] = Origin(
+                    source=(re.split(r"\s+trust\s+", body)[0].strip() or None),
+                    trust_tier=(tier.lower() or None),
+                    epoch=int(epoch_token) if epoch_token.isdigit() else None,
+                )
     return s
