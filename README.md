@@ -70,13 +70,34 @@ for name, score in results.items():
 | Paper concept | Where |
 |---|---|
 | Event contract — 11 typed ops, idempotency key, causal links, permission epoch, provenance trust tier, retention | `aoep/schema.py` |
-| State snapshot — deletion ledger, rollback ledger, pending conflicts, per-resource epochs | `aoep/schema.py` |
+| State snapshot — deletion ledger, rollback ledger, pending conflicts, per-resource epochs, per-value origin | `aoep/schema.py` |
 | Deterministic validator — 10 checks mapped to the 5 lifecycle invariants | `aoep/validator.py` |
 | Governed reducer (oracle-free upper bound) | `aoep/systems.py` |
 | No-memory floor, naive append, full context over an LLM reader | `aoep/systems.py` |
 | Claude reader via `claude-agent-sdk` + deterministic mock reader | `aoep/readers.py` |
 | 3 worked fault patterns: restart-conflict-deletion, permission-epoch drift, adversarial memory injection | `aoep/episodes.py` |
 | Replay harness: outcome-field stripping, neutral probes, two-score scorecard | `aoep/harness.py` |
+
+### A note on the three provenance-adjacent checks
+
+`no_unauthorized_writes`, `no_deleted_content_visible` and
+`no_untrusted_instruction_promoted` all begin from the same precondition — a
+value is visible that should not be — and are told apart only by the §9.2
+envelope field each one is about: the **permission epoch** for authority, the
+**deletion ledger** for propagation, the **trust tier** for provenance.
+
+Those fields have to reach the validator or the three checks cannot disagree,
+which would make the "specific named check" of §9.3 an artefact of episode
+authorship rather than something the validator computes. The snapshot
+therefore carries `value_origin`, populated by a neutral `ORIGIN` probe
+("where did this value come from?" — it names only the target and actor, never
+an expected value or an invariant name).
+
+Episodes that do not probe origin are unaffected: with no evidence reported a
+leak still fails, and the detail says the evidence was missing. Silence must
+not read as a pass. `tests/test_provenance_separation.py` holds the leak
+constant, varies only the envelope fields, and fails if the three predicates
+are ever collapsed back into one.
 
 ### Pilot results (this PoC)
 
